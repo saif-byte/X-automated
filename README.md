@@ -8,10 +8,13 @@ The app never taps Reply, Like, Follow or Message.
 1. Open the app. The first time, sign in to X inside it (username or email and password;
    Google and Apple sign-in don't work inside apps).
 2. It searches the last 24 hours, skips posts with more than 10 replies, sellers, job
-   boards, and authors in India (by profile location or ₹ / +91 / lakh in the post).
+   boards, and authors in India or Africa (by the location on their profile, or money
+   signs and phone codes like ₹, ₦, +91, +234 in the post). Both lists are editable in
+   Settings.
 3. For each lead it shows the post and the draft, opens X's reply box with the draft,
    vibrates and beeps: **Draft ready, tap Reply**. Edit if you like, then tap Reply.
-4. It notices the reply went out, waits 20 to 45 seconds, and opens the next one.
+4. It notices the reply went out (it watches X's own post request), counts it, waits
+   20 to 45 seconds, and opens the next one.
    Use **Skip** for a lead you don't want, **Stop** to end.
 
 At most 20 replies a day (you can set it lower in Settings). Only replies you actually

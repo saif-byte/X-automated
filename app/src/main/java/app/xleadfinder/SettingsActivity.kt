@@ -156,6 +156,20 @@ class SettingsActivity : Activity() {
         val queries = field(store.queries.joinToString("\n"), multiLine = true).apply { textSize = 12f }
         button("Reset searches to the defaults") { queries.setText(Config.DEFAULT_QUERIES.joinToString("\n")) }
 
+        heading("Skip authors located in (one per line)")
+        note("Checked against the location on their X profile. Whole words, so \"mali\" won't catch \"Malibu\". Covers India and every African country by default.")
+        val places = field(store.excludeLocations.joinToString("\n"), multiLine = true).apply {
+            textSize = 12f
+            minLines = 5
+            maxLines = 10
+        }
+        button("Reset locations to the defaults") { places.setText(Config.DEFAULT_EXCLUDE_LOCATIONS.joinToString("\n")) }
+
+        heading("Skip posts that contain (one per line)")
+        note("Money signs and phone codes, like ₹, ₦ or +234.")
+        val markers = field(store.excludePostMarkers.joinToString("\n"), multiLine = true).apply { textSize = 12f }
+        button("Reset these to the defaults") { markers.setText(Config.DEFAULT_EXCLUDE_POST_MARKERS.joinToString("\n")) }
+
         val autoStart = CheckBox(this).apply {
             text = "Start by itself when I open the app"
             isChecked = store.autoStart
@@ -173,6 +187,8 @@ class SettingsActivity : Activity() {
             store.aboutMe = about.text.toString()
             store.dailyCap = cap.text.toString().toIntOrNull() ?: Config.HARD_DAILY_CAP
             store.queries = queries.text.toString().lines()
+            store.excludeLocations = places.text.toString().lines()
+            store.excludePostMarkers = markers.text.toString().lines()
             store.autoStart = autoStart.isChecked
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             finish()

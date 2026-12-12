@@ -51,6 +51,19 @@ class Store(context: Context) {
             else prefs.edit().putString("system_prompt", clean).apply()
         }
 
+    var excludeLocations: List<String>
+        get() = listPref("exclude_locations", Config.DEFAULT_EXCLUDE_LOCATIONS)
+        set(v) = prefs.edit().putString("exclude_locations", v.joinToString("\n")).apply()
+
+    var excludePostMarkers: List<String>
+        get() = listPref("exclude_post_markers", Config.DEFAULT_EXCLUDE_POST_MARKERS)
+        set(v) = prefs.edit().putString("exclude_post_markers", v.joinToString("\n")).apply()
+
+    private fun listPref(key: String, default: List<String>): List<String> {
+        val saved = prefs.getString(key, null) ?: return default
+        return saved.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
     var autoStart: Boolean
         get() = prefs.getBoolean("auto_start", true)
         set(v) = prefs.edit().putBoolean("auto_start", v).apply()

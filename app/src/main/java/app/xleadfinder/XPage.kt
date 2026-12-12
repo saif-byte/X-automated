@@ -76,7 +76,41 @@ object XPage {
           var b = document.querySelector('[data-testid="tweetTextarea_0"]');
           var toast = '';
           document.querySelectorAll('[data-testid="toast"]').forEach(function(x){ toast += x.innerText + ' '; });
-          return JSON.stringify({url: location.href, box: !!b, text: b ? (b.innerText || '').trim() : '', toast: toast});
+          return JSON.stringify({url: location.href, box: !!b, text: b ? (b.innerText || '').trim() : '', toast: toast, sendStatus: window.__xlfSendStatus || 0});
+        })()
+    """.trimIndent()
+
+    /**
+     * Notes the result of X's own CreateTweet call when YOU tap Reply, so the
+     * app knows the reply went out. It only listens; it never sends anything.
+     */
+    val WATCH_SEND = """
+        (function(){
+          if (window.__xlfWatching) return 'ok';
+          window.__xlfWatching = true;
+          window.__xlfSendStatus = 0;
+          function isPost(u){ u = String(u || ''); return /\/(CreateTweet|CreateNoteTweet)(\?|$)/.test(u); }
+          try {
+            var of = window.fetch;
+            if (of) {
+              window.fetch = function(input, init){
+                var u = (input && input.url) ? input.url : input;
+                var p = of.apply(this, arguments);
+                if (isPost(u)) p.then(function(r){ window.__xlfSendStatus = r.status; }, function(){});
+                return p;
+              };
+            }
+          } catch(e) {}
+          try {
+            var oo = XMLHttpRequest.prototype.open, os = XMLHttpRequest.prototype.send;
+            XMLHttpRequest.prototype.open = function(m, u){ this.__xlfPost = isPost(u); return oo.apply(this, arguments); };
+            XMLHttpRequest.prototype.send = function(){
+              var x = this;
+              if (x.__xlfPost) x.addEventListener('loadend', function(){ window.__xlfSendStatus = x.status; });
+              return os.apply(this, arguments);
+            };
+          } catch(e) {}
+          return 'ok';
         })()
     """.trimIndent()
 

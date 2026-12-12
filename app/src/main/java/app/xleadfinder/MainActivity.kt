@@ -20,6 +20,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.CookieManager
+import android.webkit.ServiceWorkerClient
+import android.webkit.ServiceWorkerController
+import android.webkit.WebResourceResponse
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -64,6 +67,8 @@ class MainActivity : Activity() {
     @Volatile private var running = false
     @Volatile private var stopRequested = false
     @Volatile private var skipRequested = false
+    /** When the page last asked X to create a post (you tapped Reply). */
+    @Volatile private var postRequestAt = 0L
     private var autoStarted = false
     private var signInShownAt = 0L
     private var loginProblemShown = false
@@ -190,7 +195,24 @@ class MainActivity : Activity() {
                 .replace(Regex("""Version/\d+(\.\d+)* """), "")
         }
 
+        // X posts a reply through its CreateTweet API. Watching for that request
+        // tells the app you tapped Reply. It only watches; it never sends one.
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() {
+                override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                    notePostRequest(request)
+                    return null
+                }
+            })
+        } catch (_: Exception) {
+        }
+
         web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                notePostRequest(request)
+                return null
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (!request.isForMainFrame) return false
                 val host = request.url.host?.lowercase() ?: return false
@@ -209,6 +231,15 @@ class MainActivity : Activity() {
             }
         }
         web.webChromeClient = WebChromeClient()
+    }
+
+    private fun notePostRequest(request: WebResourceRequest) {
+        val path = request.url.path ?: return
+        if (request.method.equals("POST", ignoreCase = true) &&
+            (path.endsWith("/CreateTweet") || path.endsWith("/CreateNoteTweet"))
+        ) {
+            postRequestAt = System.currentTimeMillis()
+        }
     }
 
     // ------------------------------------------------------------------ status helpers
@@ -416,7 +447,13 @@ class MainActivity : Activity() {
                 endMessage = "Daily cap of ${store.dailyCap} replies reached. Come back tomorrow."
                 return
             }
-            var leads = store.pendingLeads()
+            val markers = store.excludePostMarkers
+            val places = store.excludeLocations
+            var leads = store.pendingLeads().filter { lead ->
+                val skip = Config.locationExcluded(lead.location, places) || !Config.keep(lead, markers)
+                if (skip) store.markHandled(lead)
+                !skip
+            }
             if (leads.isEmpty()) {
                 leads = search(store.capLeft())
                 store.saveLeads(leads)
@@ -449,6 +486,8 @@ class MainActivity : Activity() {
     private fun search(capLeft: Int): List<Lead> {
         val found = LinkedHashMap<String, Lead>()
         val queries = store.queries
+        val markers = store.excludePostMarkers
+        val places = store.excludeLocations
         for ((qi, query) in queries.withIndex()) {
             checkStop()
             setStatus("Searching ${qi + 1} of ${queries.size}... (${found.size} leads so far)")
@@ -463,7 +502,7 @@ class MainActivity : Activity() {
                         tooOld = true  // "Latest" is newest first, so the rest are older
                         continue
                     }
-                    if (Config.keep(lead)) {
+                    if (Config.keep(lead, markers)) {
                         lead.query = query
                         found[lead.id] = lead
                     }
@@ -488,7 +527,7 @@ class MainActivity : Activity() {
             checkStop()
             setStatus("Checking locations... ${kept.size} good leads so far")
             lead.location = cache.getOrPut(lead.handle.lowercase()) { profileLocation(lead.handle) }
-            if (Config.locationExcluded(lead.location)) {
+            if (Config.locationExcluded(lead.location, places)) {
                 store.markHandled(lead)  // don't check this one again
                 continue
             }
@@ -596,9 +635,11 @@ class MainActivity : Activity() {
                     // Pause between replies so the account doesn't post in bursts.
                     val waitSec = Random.nextInt(20, 46)
                     for (s in waitSec downTo 1) {
-                        setStatus("Sent. Next lead in ${s}s. ${counterLine()}")
+                        showBanner("Sent. Next lead in ${s}s")
+                        setStatus("Reply sent. ${counterLine()}")
                         pause(1_000)
                     }
+                    showBanner(null)
                 } else {
                     pauseRandom(2.0, 4.0)
                 }
@@ -610,6 +651,7 @@ class MainActivity : Activity() {
     /** Opens X's reply box with the draft in it and waits for you to tap Reply. */
     private fun assist(lead: Lead, label: String): Result {
         skipRequested = false
+        postRequestAt = 0L
         setStatus("$label. ${counterLine()}")
         showLead(lead, lead.reply)
 
@@ -652,25 +694,46 @@ class MainActivity : Activity() {
         val deadline = System.currentTimeMillis() + Config.SEND_TIMEOUT_MINUTES * 60_000L
         var lastText = if (onPostPage) "" else lead.reply
         var sawText = !onPostPage
+        js(XPage.WATCH_SEND)
         while (System.currentTimeMillis() < deadline) {
             if (stopRequested) return Result.STOP
             if (skipRequested) return Result.SKIP
-            Thread.sleep(1_000)
+            Thread.sleep(700)
+            js(XPage.WATCH_SEND)  // re-arm after X changes page
             val s = composerState() ?: continue
             val url = s.optString("url")
             val box = s.optBoolean("box")
             val text = s.optString("text")
             val toast = s.optString("toast").lowercase()
+            val sendStatus = s.optInt("sendStatus", 0)
 
             if (text.isNotBlank()) {
                 lastText = text
                 sawText = true
             }
-            if (toast.contains("sent") || toast.contains("posted")) return Result.SENT
 
+            // 1. The page saw X accept the post.
+            if (sendStatus in 200..299) return Result.SENT
+            if (sendStatus >= 400) {
+                js("window.__xlfSendStatus = 0; 'ok'")  // ready for another try
+                postRequestAt = 0L
+                showProblem("X didn't accept that reply (error $sendStatus). You can tap Reply again, or Skip.")
+                continue
+            }
+            // 2. X's "Your post was sent" message.
+            if (toast.contains("sent") || toast.contains("posted")) return Result.SENT
+            // 3. You tapped Reply and X got the request, with no error after a few seconds.
+            val since = System.currentTimeMillis() - postRequestAt
+            if (postRequestAt > 0 && since > 3_500 &&
+                !toast.contains("wrong") && !toast.contains("already said")
+            ) {
+                return Result.SENT
+            }
+            if (postRequestAt > 0) continue  // wait for the answer
+
+            // 4. The composer closed without any of the above: look for your reply on the post.
             val leftComposer = !url.contains("/intent/") && !url.contains("/compose/")
             if (!onPostPage && sawText && leftComposer) {
-                // The composer closed without X's "sent" message: check the post for your reply.
                 return if (replyIsOnPost(lead, lastText)) Result.SENT else notSent()
             }
             if (onPostPage && sawText && box && text.isBlank()) {
