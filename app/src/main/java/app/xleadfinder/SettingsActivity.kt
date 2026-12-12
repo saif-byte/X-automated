@@ -148,6 +148,10 @@ class SettingsActivity : Activity() {
 
         // ------------------------------------------------------------ run settings
         title("Daily run")
+        heading("Your X username")
+        val myHandle = field(store.myHandle, hint = "Found automatically when you sign in")
+        note("Used to skip posts you've already replied to, in the app or anywhere else on X.")
+
         heading("Replies per day (1 to ${Config.HARD_DAILY_CAP})")
         val cap = field(store.dailyCap.toString()).apply { inputType = InputType.TYPE_CLASS_NUMBER }
         note("Only replies you actually send count. Skips don't.")
@@ -186,6 +190,7 @@ class SettingsActivity : Activity() {
             store.systemPrompt = prompt.text.toString()
             store.aboutMe = about.text.toString()
             store.dailyCap = cap.text.toString().toIntOrNull() ?: Config.HARD_DAILY_CAP
+            store.myHandle = myHandle.text.toString()
             store.queries = queries.text.toString().lines()
             store.excludeLocations = places.text.toString().lines()
             store.excludePostMarkers = markers.text.toString().lines()
@@ -205,6 +210,7 @@ class SettingsActivity : Activity() {
                 .setMessage("Sign out of X inside this app? You'll need to sign in again next time.")
                 .setPositiveButton("Sign out") { _, _ ->
                     CookieManager.getInstance().removeAllCookies(null)
+                    store.myHandle = ""
                     CookieManager.getInstance().flush()
                     Toast.makeText(this, "Signed out", Toast.LENGTH_SHORT).show()
                 }

@@ -64,6 +64,11 @@ class Store(context: Context) {
         return saved.lines().map { it.trim() }.filter { it.isNotEmpty() }
     }
 
+    /** Your X username without the @. Found automatically, or set in Settings. */
+    var myHandle: String
+        get() = prefs.getString("my_handle", "") ?: ""
+        set(v) = prefs.edit().putString("my_handle", v.trim().removePrefix("@")).apply()
+
     var autoStart: Boolean
         get() = prefs.getBoolean("auto_start", true)
         set(v) = prefs.edit().putBoolean("auto_start", v).apply()
@@ -90,6 +95,13 @@ class Store(context: Context) {
         if (lead.id.isEmpty()) return
         val next = HashSet(handled())
         next.add(lead.id)
+        prefs.edit().putStringSet("handled_ids", next).apply()
+    }
+
+    fun markHandledIds(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val next = HashSet(handled())
+        next.addAll(ids.filter { it.isNotEmpty() })
         prefs.edit().putStringSet("handled_ids", next).apply()
     }
 

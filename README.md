@@ -17,6 +17,10 @@ The app never taps Reply, Like, Follow or Message.
    20 to 45 seconds, and opens the next one.
    Use **Skip** for a lead you don't want, **Stop** to end.
 
+It also skips posts you've already replied to, in the app or anywhere else on X: it
+reads your Replies tab at the start of each run, and looks under each post for a reply
+from you before drafting.
+
 At most 20 replies a day (you can set it lower in Settings). Only replies you actually
 send count. Posts you sent or skipped don't come back. If you close the app halfway,
 the next open picks up today's remaining leads.

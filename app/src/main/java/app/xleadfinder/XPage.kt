@@ -51,6 +51,56 @@ object XPage {
         })()
     """.trimIndent()
 
+    fun withRepliesUrl(handle: String) = "https://x.com/${android.net.Uri.encode(handle)}/with_replies"
+    const val SCREEN_NAME_SETTINGS = "https://x.com/settings/screen_name"
+
+    /** Your own username, read from X's menu or its username settings page. */
+    val MY_HANDLE = """
+        (function(){
+          var a = document.querySelector('a[data-testid="AppTabBar_Profile_Link"], a[data-testid="DashButton_ProfileIcon_Link"]');
+          if (a) { var h = (a.getAttribute('href') || '').replace(/^\//, '').split('/')[0]; if (h) return h; }
+          var s = document.querySelector('[data-testid="SideNav_AccountSwitcher_Button"]');
+          if (s) { var m = (s.innerText || '').match(/@(\w{1,15})/); if (m) return m[1]; }
+          var i = document.querySelector('input[name="typedScreenName"]');
+          if (i && i.value) return i.value.replace(/^@/, '');
+          return '';
+        })()
+    """.trimIndent()
+
+    /** Status ids of every post on the page (your replies and the posts they answer). */
+    val POST_IDS = """
+        (function(){
+          var ids = [];
+          document.querySelectorAll('article[data-testid="tweet"] time').forEach(function(t){
+            var a = t.closest('a'); if (!a) return;
+            var m = (a.getAttribute('href') || '').match(/\/status\/(\d+)/);
+            if (m) ids.push(m[1]);
+          });
+          return JSON.stringify(ids);
+        })()
+    """.trimIndent()
+
+    /** On a post's page: is there already a post from you under it? */
+    fun myReplyOnPost(postId: String, handle: String) = """
+        (function(id, h){
+          h = '@' + h.toLowerCase();
+          var arts = document.querySelectorAll('article[data-testid="tweet"]');
+          var mine = false;
+          arts.forEach(function(a){
+            var t = a.querySelector('time'); var link = t ? t.closest('a') : null;
+            if (link && (link.getAttribute('href') || '').indexOf('/status/' + id) >= 0) return;  // the post itself
+            var n = a.querySelector('[data-testid="User-Name"]');
+            if (!n) return;
+            n.querySelectorAll('a[href]').forEach(function(l){
+              if ((l.getAttribute('href') || '').toLowerCase() === '/' + h.slice(1)) mine = true;
+            });
+            var words = (n.innerText || n.textContent || '').toLowerCase().split(/[\s·]+/);
+            if (words.indexOf(h) >= 0) mine = true;
+          });
+          return JSON.stringify({count: arts.length, mine: mine});
+        })(${JSONObject.quote(postId)}, ${JSONObject.quote(handle)})
+    """.trimIndent()
+
     /** 'results' once posts are on the page, 'empty' when X says nothing matched. */
     val SEARCH_STATE = """
         (function(){

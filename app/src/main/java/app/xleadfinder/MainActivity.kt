@@ -447,6 +447,10 @@ class MainActivity : Activity() {
                 endMessage = "Daily cap of ${store.dailyCap} replies reached. Come back tomorrow."
                 return
             }
+            // Your own replies, so posts you already answered (here or anywhere) are skipped.
+            val handle = findMyHandle()
+            if (handle.isNotEmpty()) markMyRecentReplies(handle)
+
             val markers = store.excludePostMarkers
             val places = store.excludeLocations
             var leads = store.pendingLeads().filter { lead ->
@@ -604,6 +608,14 @@ class MainActivity : Activity() {
                 return "Daily cap of ${store.dailyCap} reached. $sent sent this round. Come back tomorrow."
             }
             val label = "Lead ${i + 1} of ${leads.size}"
+            val me = store.myHandle
+            if (me.isNotEmpty() && alreadyReplied(lead, me)) {
+                setStatus("$label: you already replied to @${lead.handle}, skipping.")
+                store.markHandled(lead)
+                skipped++
+                pause(1_500)
+                continue
+            }
             if (lead.reply.isBlank()) {
                 setStatus("$label: drafting a reply with ${store.provider} (${store.model(store.provider)})...")
                 showLead(lead, null)
@@ -646,6 +658,67 @@ class MainActivity : Activity() {
             }
         }
         return "All done: $sent sent, $skipped skipped."
+    }
+
+    // ------------------------------------------------------------------ your own replies
+
+    /** Your X username: from Settings, or read from X once and saved. */
+    private fun findMyHandle(): String {
+        store.myHandle.takeIf { it.isNotEmpty() }?.let { return it }
+        setStatus("Finding your X username...")
+        for (url in listOf(XPage.HOME, XPage.SCREEN_NAME_SETTINGS)) {
+            load(url)
+            val deadline = System.currentTimeMillis() + 8_000
+            while (System.currentTimeMillis() < deadline) {
+                val h = jsText(XPage.MY_HANDLE).trim()
+                if (Regex("""^\w{1,15}$""").matches(h) && h.lowercase() !in setOf("home", "i", "settings")) {
+                    store.myHandle = h
+                    return h
+                }
+                pause(700)
+            }
+        }
+        return ""  // the per-post check is skipped; set it in Settings
+    }
+
+    /** Marks every post on your Replies tab as handled, covering replies made outside the app. */
+    private fun markMyRecentReplies(handle: String) {
+        setStatus("Checking posts you already replied to...")
+        load(XPage.withRepliesUrl(handle))
+        waitForSearch()
+        val ids = HashSet<String>()
+        for (i in 0 until 6) {
+            checkStop()
+            val raw = jsText(XPage.POST_IDS)
+            try {
+                val arr = JSONArray(raw)
+                for (j in 0 until arr.length()) ids.add(arr.getString(j))
+            } catch (_: Exception) {
+            }
+            js(XPage.SCROLL)
+            pauseRandom(2.0, 3.5)
+        }
+        store.markHandledIds(ids)
+    }
+
+    /** Opens the post and looks for a reply from you under it. */
+    private fun alreadyReplied(lead: Lead, handle: String): Boolean {
+        load(lead.url)
+        val deadline = System.currentTimeMillis() + 9_000
+        while (System.currentTimeMillis() < deadline) {
+            val o = try { JSONObject(jsText(XPage.myReplyOnPost(lead.id, handle))) } catch (_: Exception) { null }
+            if (o != null && o.optBoolean("mine")) return true
+            if (o != null && o.optInt("count") > 0) {
+                // Replies load a moment after the post; look once more after a scroll.
+                pause(1_500)
+                js(XPage.SCROLL)
+                pause(2_000)
+                val again = try { JSONObject(jsText(XPage.myReplyOnPost(lead.id, handle))) } catch (_: Exception) { null }
+                return again?.optBoolean("mine") == true
+            }
+            pause(700)
+        }
+        return false
     }
 
     /** Opens X's reply box with the draft in it and waits for you to tap Reply. */
