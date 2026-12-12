@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private enum class Result { SENT, SKIP, STOP, TIMEOUT }
 
     private class StopException : Exception()
+    private class SkipException : Exception()
 
     private lateinit var store: Store
     private lateinit var web: WebView
@@ -67,6 +68,9 @@ class MainActivity : Activity() {
     @Volatile private var running = false
     @Volatile private var stopRequested = false
     @Volatile private var skipRequested = false
+    /** True while a lead is on screen, so Skip moves on at any moment. */
+    @Volatile private var skipActive = false
+    private val drafting = java.util.concurrent.Executors.newSingleThreadExecutor()
     /** When the page last asked X to create a post (you tapped Reply). */
     @Volatile private var postRequestAt = 0L
     private var autoStarted = false
@@ -97,6 +101,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         stopRequested = true
+        drafting.shutdownNow()
         ui.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -152,7 +157,10 @@ class MainActivity : Activity() {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         startButton = button("Start") { startRun() }
-        skipButton = button("Skip") { skipRequested = true }
+        skipButton = button("Skip") {
+            skipRequested = true
+            statusView.text = "Skipping..."
+        }
         stopButton = button("Stop") { requestStop() }
         val settingsButton = button("Settings") {
             startActivity(Intent(this, SettingsActivity::class.java))
@@ -392,11 +400,19 @@ class MainActivity : Activity() {
         if (stopRequested) throw StopException()
     }
 
-    /** Sleeps in small steps so Stop works right away. */
+    private fun checkSkip() {
+        if (skipActive && skipRequested) {
+            skipRequested = false
+            throw SkipException()
+        }
+    }
+
+    /** Sleeps in small steps so Stop and Skip work right away. */
     private fun pause(ms: Long) {
         var left = ms
         while (left > 0) {
             checkStop()
+            checkSkip()
             val step = minOf(250L, left)
             Thread.sleep(step)
             left -= step
@@ -408,7 +424,7 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ WebView bridge (worker thread only)
 
-    private fun js(code: String, timeoutMs: Long = 15_000): String? {
+    private fun js(code: String, timeoutMs: Long = 6_000): String? {
         val latch = CountDownLatch(1)
         var out: String? = null
         onUi {
@@ -602,62 +618,105 @@ class MainActivity : Activity() {
         val drafter = Drafter(store) { setStatus(it) }
         var sent = 0
         var skipped = 0
-        for ((i, lead) in leads.withIndex()) {
-            checkStop()
-            if (store.capLeft() <= 0) {
-                return "Daily cap of ${store.dailyCap} reached. $sent sent this round. Come back tomorrow."
-            }
-            val label = "Lead ${i + 1} of ${leads.size}"
-            val me = store.myHandle
-            if (me.isNotEmpty() && alreadyReplied(lead, me)) {
-                setStatus("$label: you already replied to @${lead.handle}, skipping.")
-                store.markHandled(lead)
-                skipped++
-                pause(1_500)
-                continue
-            }
-            if (lead.reply.isBlank()) {
-                setStatus("$label: drafting a reply with ${store.provider} (${store.model(store.provider)})...")
-                showLead(lead, null)
-                lead.reply = drafter.draft(lead.text)
-                store.updateLead(lead)
-            }
-            if (lead.reply.isBlank()) {
-                store.markHandled(lead)
-                continue
-            }
-
-            val result = assist(lead, label)
-            showBanner(null)
-            when (result) {
-                Result.SENT -> {
-                    store.recordSent(lead)
-                    sent++
+        skipRequested = false
+        skipActive = true
+        try {
+            for ((i, lead) in leads.withIndex()) {
+                checkStop()
+                if (store.capLeft() <= 0) {
+                    return "Daily cap of ${store.dailyCap} reached. $sent sent this round. Come back tomorrow."
                 }
-                Result.SKIP -> {
-                    store.markHandled(lead)
-                    skipped++
-                }
-                Result.STOP -> return "Stopped. $sent sent, $skipped skipped. ${counterLine()}"
-                Result.TIMEOUT -> Unit  // not counted; it comes back next time
-            }
+                val label = "Lead ${i + 1} of ${leads.size}"
 
-            if (i < leads.size - 1 && store.capLeft() > 0) {
-                if (result == Result.SENT) {
-                    // Pause between replies so the account doesn't post in bursts.
-                    val waitSec = Random.nextInt(20, 46)
-                    for (s in waitSec downTo 1) {
-                        showBanner("Sent. Next lead in ${s}s")
-                        setStatus("Reply sent. ${counterLine()}")
-                        pause(1_000)
+                val result = try {
+                    handleLead(lead, label, drafter)
+                } catch (_: SkipException) {
+                    Result.SKIP
+                }
+                showBanner(null)
+                when (result) {
+                    Result.SENT -> {
+                        store.recordSent(lead)
+                        sent++
+                    }
+                    Result.SKIP -> {
+                        clearReplyBox()
+                        store.markHandled(lead)
+                        skipped++
+                    }
+                    Result.STOP -> {
+                        clearReplyBox()
+                        return "Stopped. $sent sent, $skipped skipped. ${counterLine()}"
+                    }
+                    Result.TIMEOUT -> clearReplyBox()  // not counted; it comes back next time
+                }
+
+                if (i < leads.size - 1 && store.capLeft() > 0) {
+                    try {
+                        if (result == Result.SENT) {
+                            // Pause between replies so the account doesn't post in bursts.
+                            // Skip ends the wait early.
+                            val waitSec = Random.nextInt(20, 46)
+                            for (sec in waitSec downTo 1) {
+                                showBanner("Sent. Next lead in ${sec}s (Skip to go now)")
+                                setStatus("Reply sent. ${counterLine()}")
+                                pause(1_000)
+                            }
+                        } else {
+                            setStatus("Skipped. ${counterLine()}")
+                            pause(1_000)
+                        }
+                    } catch (_: SkipException) {
                     }
                     showBanner(null)
-                } else {
-                    pauseRandom(2.0, 4.0)
                 }
             }
+        } finally {
+            skipActive = false
+            skipRequested = false
         }
         return "All done: $sent sent, $skipped skipped."
+    }
+
+    /** One lead: check you haven't replied, draft, fill the box, wait for your tap. */
+    private fun handleLead(lead: Lead, label: String, drafter: Drafter): Result {
+        val me = store.myHandle
+        if (me.isNotEmpty()) {
+            setStatus("$label: checking you haven't replied already...")
+            showLead(lead, null)
+            if (alreadyReplied(lead, me)) {
+                setStatus("$label: you already replied to @${lead.handle}, skipping.")
+                pause(1_500)
+                return Result.SKIP
+            }
+        }
+        if (lead.reply.isBlank()) {
+            setStatus("$label: drafting a reply with ${store.provider} (${store.model(store.provider)})...")
+            showLead(lead, null)
+            lead.reply = draftInterruptibly(drafter, lead.text)
+            store.updateLead(lead)
+        }
+        if (lead.reply.isBlank()) return Result.SKIP
+        return assist(lead, label)
+    }
+
+    /** Drafts on a helper thread so Skip and Stop still work while waiting for the AI. */
+    private fun draftInterruptibly(drafter: Drafter, text: String): String {
+        val future = drafting.submit<String> { drafter.draft(text) }
+        while (!future.isDone) pause(200)
+        try {
+            return future.get()
+        } catch (e: java.util.concurrent.ExecutionException) {
+            throw e.cause ?: e
+        }
+    }
+
+    /** Empties X's reply box, so no leftover text is kept as a draft by X. */
+    private fun clearReplyBox() {
+        try {
+            js(XPage.CLEAR_BOX)
+        } catch (_: Exception) {
+        }
     }
 
     // ------------------------------------------------------------------ your own replies
@@ -723,17 +782,12 @@ class MainActivity : Activity() {
 
     /** Opens X's reply box with the draft in it and waits for you to tap Reply. */
     private fun assist(lead: Lead, label: String): Result {
-        skipRequested = false
         postRequestAt = 0L
         setStatus("$label. ${counterLine()}")
         showLead(lead, lead.reply)
 
         load(XPage.replyIntentUrl(lead.id, lead.reply))
-        var filled = waitForComposer(12_000)
-        if (!filled && composerState()?.optBoolean("box") == true) {
-            js(XPage.insertText(lead.reply))  // box is there but empty: type the draft in
-            filled = waitForComposer(4_000)
-        }
+        val filled = waitForBox(12_000) && putDraftInCleanBox(lead.reply)
 
         val onPostPage: Boolean
         if (filled) {
@@ -749,19 +803,34 @@ class MainActivity : Activity() {
         return waitForSend(lead, onPostPage)
     }
 
-    private fun composerState(): JSONObject? =
-        try { JSONObject(jsText(XPage.COMPOSER_STATE)) } catch (_: Exception) { null }
+    private fun norm(t: String) = t.replace(Regex("""\s+"""), " ").trim()
 
-    private fun waitForComposer(timeoutMs: Long): Boolean {
+    /**
+     * Makes sure the box holds exactly the draft: if X left older text in it,
+     * the box is emptied and the draft typed in again. Never presses Reply.
+     */
+    private fun putDraftInCleanBox(draft: String): Boolean {
+        pause(800)  // let X finish filling the box from the link
+        for (attempt in 0 until 3) {
+            val current = composerState()?.optString("text") ?: ""
+            if (norm(current) == norm(draft)) return true
+            js(XPage.setBoxText(draft))
+            pause(700)
+        }
+        return norm(composerState()?.optString("text") ?: "") == norm(draft)
+    }
+
+    private fun waitForBox(timeoutMs: Long): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            checkStop()
-            val s = composerState()
-            if (s != null && s.optBoolean("box") && s.optString("text").isNotBlank()) return true
+            if (composerState()?.optBoolean("box") == true) return true
             pause(600)
         }
         return false
     }
+
+    private fun composerState(): JSONObject? =
+        try { JSONObject(jsText(XPage.COMPOSER_STATE)) } catch (_: Exception) { null }
 
     private fun waitForSend(lead: Lead, onPostPage: Boolean): Result {
         val deadline = System.currentTimeMillis() + Config.SEND_TIMEOUT_MINUTES * 60_000L
@@ -770,7 +839,10 @@ class MainActivity : Activity() {
         js(XPage.WATCH_SEND)
         while (System.currentTimeMillis() < deadline) {
             if (stopRequested) return Result.STOP
-            if (skipRequested) return Result.SKIP
+            if (skipRequested) {
+                skipRequested = false
+                return Result.SKIP
+            }
             Thread.sleep(700)
             js(XPage.WATCH_SEND)  // re-arm after X changes page
             val s = composerState() ?: continue

@@ -164,6 +164,31 @@ object XPage {
         })()
     """.trimIndent()
 
+    /** Empties the reply box (select all, delete) and types the text in. Never presses Reply. */
+    fun setBoxText(text: String) = """
+        (function(){
+          var b = document.querySelector('[data-testid="tweetTextarea_0"]');
+          if(!b) return 'nobox';
+          b.focus();
+          document.execCommand('selectAll', false, null);
+          document.execCommand('delete', false, null);
+          document.execCommand('insertText', false, ${JSONObject.quote(text)});
+          return 'ok';
+        })()
+    """.trimIndent()
+
+    /** Empties the reply box so X doesn't keep the text as a saved draft. */
+    val CLEAR_BOX = """
+        (function(){
+          var b = document.querySelector('[data-testid="tweetTextarea_0"]');
+          if(!b || !(b.innerText || '').trim()) return 'empty';
+          b.focus();
+          document.execCommand('selectAll', false, null);
+          document.execCommand('delete', false, null);
+          return 'cleared';
+        })()
+    """.trimIndent()
+
     /** Puts text into the reply box. It types only; it never presses Reply. */
     fun insertText(text: String) = """
         (function(){
