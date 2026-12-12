@@ -91,7 +91,7 @@ Rules:
                     .put(
                         JSONObject().put("role", "system").put(
                             "content",
-                            SYSTEM_PROMPT.replace("{about_me}", store.aboutMe)
+                            store.systemPrompt.replace("{about_me}", store.aboutMe)
                                 .replace("{max_chars}", MAX_REPLY_CHARS.toString()),
                         ),
                     )
@@ -135,6 +135,31 @@ Rules:
             throw DraftException("$provider error $code: ${response.take(300)}")
         }
         return ""
+    }
+
+    /** Model names the provider offers, for the picker in Settings. Blocks on the network. */
+    fun listModels(provider: String, key: String): List<String> {
+        val url = if (provider == "groq") "https://api.groq.com/openai/v1/models"
+        else "https://openrouter.ai/api/v1/models"
+        if (provider == "groq" && key.isBlank()) throw DraftException("Enter your Groq API key first.")
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 30_000
+            if (key.isNotBlank()) conn.setRequestProperty("Authorization", "Bearer ${key.trim()}")
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) throw DraftException("$provider said $code: ${text.take(200)}")
+            val data = JSONObject(text).getJSONArray("data")
+            val ids = (0 until data.length()).mapNotNull { data.optJSONObject(it)?.optString("id")?.takeIf { id -> id.isNotBlank() } }
+            // Free OpenRouter models first, then by name.
+            return ids.distinct().sortedWith(compareBy<String>({ !it.endsWith(":free") }, { it }))
+        } catch (e: IOException) {
+            throw DraftException("Couldn't reach $provider: ${e.message}")
+        } finally {
+            conn.disconnect()
+        }
     }
 
     private fun post(url: String, key: String, json: String): Pair<Int, String> {

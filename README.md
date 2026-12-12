@@ -19,8 +19,11 @@ send count. Posts you sent or skipped don't come back. If you close the app half
 the next open picks up today's remaining leads.
 
 ## Settings
-Provider (Groq or OpenRouter), API keys (saved only on the phone), models, the "about
-you" line used in replies, replies per day, and the X searches.
+- **AI provider:** Groq or OpenRouter, each with its own API key (saved only on the
+  phone) and model. "Choose from ...'s models" lists the models the provider offers.
+- **System prompt:** the instructions the AI follows, editable, with a reset to the
+  default. `{about_me}` and `{max_chars}` are filled in.
+- **About you**, replies per day, the X searches, and starting by itself on open.
 
 ## Getting the APK
 Every push to `main` runs **Build APK** in GitHub Actions. Download `XLeadFinder.apk`

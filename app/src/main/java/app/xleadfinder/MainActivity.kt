@@ -566,7 +566,7 @@ class MainActivity : Activity() {
             }
             val label = "Lead ${i + 1} of ${leads.size}"
             if (lead.reply.isBlank()) {
-                setStatus("$label: drafting a reply...")
+                setStatus("$label: drafting a reply with ${store.provider} (${store.model(store.provider)})...")
                 showLead(lead, null)
                 lead.reply = drafter.draft(lead.text)
                 store.updateLead(lead)

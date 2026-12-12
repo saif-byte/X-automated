@@ -42,6 +42,15 @@ class Store(context: Context) {
         }
         set(v) = prefs.edit().putString("queries", v.joinToString("\n")).apply()
 
+    /** The instructions sent to the model. {about_me} and {max_chars} are filled in. */
+    var systemPrompt: String
+        get() = prefs.getString("system_prompt", null)?.takeIf { it.isNotBlank() } ?: Drafter.SYSTEM_PROMPT
+        set(v) {
+            val clean = v.trim()
+            if (clean.isEmpty() || clean == Drafter.SYSTEM_PROMPT.trim()) prefs.edit().remove("system_prompt").apply()
+            else prefs.edit().putString("system_prompt", clean).apply()
+        }
+
     var autoStart: Boolean
         get() = prefs.getBoolean("auto_start", true)
         set(v) = prefs.edit().putBoolean("auto_start", v).apply()
