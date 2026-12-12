@@ -299,8 +299,9 @@ class MainActivity : Activity() {
                 }
                 return
             }
-            val url = web.url ?: ""
-            if (!url.contains("/login") && !url.contains("/flow/")) {
+            // Open X's sign-in page once, then leave it alone while you sign in.
+            // (Reloading it here would wipe what you're typing.)
+            if (signInShownAt == 0L) {
                 web.loadUrl(XPage.LOGIN)
                 signInShownAt = System.currentTimeMillis()
                 refreshIdleStatus("Sign in to X below. The app starts by itself once you're in.")
@@ -335,7 +336,8 @@ class MainActivity : Activity() {
     private fun startRun() {
         if (running) return
         if (!isSignedIn()) {
-            web.loadUrl(XPage.LOGIN)
+            val url = web.url ?: ""
+            if (!url.contains("/login") && !url.contains("/flow/")) web.loadUrl(XPage.LOGIN)
             signInShownAt = System.currentTimeMillis()
             refreshIdleStatus("Sign in to X below first.")
             ui.removeCallbacks(signInWatch)
