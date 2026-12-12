@@ -1,0 +1,119 @@
+package app.xleadfinder
+
+import org.json.JSONObject
+
+/**
+ * JavaScript the app runs inside the X page. It only reads the page, scrolls,
+ * and puts the draft text into the reply box. Nothing here clicks Reply, Post,
+ * Like, Follow or Message: you tap Reply yourself.
+ */
+object XPage {
+    const val HOME = "https://x.com/home"
+    const val LOGIN = "https://x.com/i/flow/login"
+
+    fun searchUrl(query: String) =
+        "https://x.com/search?q=${android.net.Uri.encode(query)}&src=typed_query&f=live"
+
+    fun profileUrl(handle: String) = "https://x.com/${android.net.Uri.encode(handle)}"
+
+    /** X's own reply composer with the draft already in it. */
+    fun replyIntentUrl(postId: String, text: String) =
+        "https://x.com/intent/post?in_reply_to=$postId&text=${android.net.Uri.encode(text)}"
+
+    /** Same selectors as the Python script. Returns a JSON array of posts. */
+    val READ_POSTS = """
+        (function(){
+          function num(el){
+            if(!el) return '0';
+            var l = el.getAttribute('aria-label') || '';
+            var m = l.match(/^([\d.,]+[KkMm]?)/);
+            return m ? m[1] : '0';
+          }
+          var out = [];
+          document.querySelectorAll('article[data-testid="tweet"]').forEach(function(a){
+            var t = a.querySelector('time');
+            if(!t) return;                       // ads and promos have no timestamp
+            var link = t.closest('a');
+            if(!link) return;
+            var tx = a.querySelector('[data-testid="tweetText"]');
+            var nm = a.querySelector('[data-testid="User-Name"]');
+            out.push({
+              url: link.href,
+              dt: t.getAttribute('datetime') || '',
+              text: tx ? tx.innerText : '',
+              name: nm ? nm.innerText.split('\n')[0] : '',
+              replies: num(a.querySelector('[data-testid="reply"]')),
+              reposts: num(a.querySelector('[data-testid="retweet"]')),
+              likes: num(a.querySelector('[data-testid="like"]'))
+            });
+          });
+          return JSON.stringify(out);
+        })()
+    """.trimIndent()
+
+    /** 'results' once posts are on the page, 'empty' when X says nothing matched. */
+    val SEARCH_STATE = """
+        (function(){
+          if(document.querySelector('article[data-testid="tweet"]')) return 'results';
+          if(document.querySelector('[data-testid="emptyState"]')) return 'empty';
+          return 'loading';
+        })()
+    """.trimIndent()
+
+    const val SCROLL = "window.scrollBy(0, 2500); 'ok'"
+
+    val PROFILE = """
+        (function(){
+          var u = document.querySelector('[data-testid="UserName"]');
+          var l = document.querySelector('[data-testid="UserLocation"]');
+          return JSON.stringify({ready: !!u, loc: l ? l.innerText : ''});
+        })()
+    """.trimIndent()
+
+    /** What the composer looks like right now. */
+    val COMPOSER_STATE = """
+        (function(){
+          var b = document.querySelector('[data-testid="tweetTextarea_0"]');
+          var toast = '';
+          document.querySelectorAll('[data-testid="toast"]').forEach(function(x){ toast += x.innerText + ' '; });
+          return JSON.stringify({url: location.href, box: !!b, text: b ? (b.innerText || '').trim() : '', toast: toast});
+        })()
+    """.trimIndent()
+
+    /** Puts text into the reply box. It types only; it never presses Reply. */
+    fun insertText(text: String) = """
+        (function(){
+          var b = document.querySelector('[data-testid="tweetTextarea_0"]');
+          if(!b) return 'nobox';
+          b.focus();
+          document.execCommand('insertText', false, ${JSONObject.quote(text)});
+          return 'ok';
+        })()
+    """.trimIndent()
+
+    /** 'yes' if a post on the page contains the snippet. Used to confirm your reply went out. */
+    fun pageHasText(snippet: String) = """
+        (function(s){
+          function n(x){ return (x || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
+          s = n(s);
+          var found = false;
+          document.querySelectorAll('[data-testid="tweetText"]').forEach(function(e){
+            if(n(e.innerText).indexOf(s) >= 0) found = true;
+          });
+          return found ? 'yes' : 'no';
+        })(${JSONObject.quote(snippet)})
+    """.trimIndent()
+
+    val BODY_TEXT = "(function(){ return document.body ? document.body.innerText.slice(0, 4000) : ''; })()"
+
+    /** Messages X shows when it refuses a sign-in. */
+    val LOGIN_PROBLEMS = listOf(
+        "could not log you in now",
+        "couldn't log you in",
+        "we were unable to log you in",
+        "this browser is no longer supported",
+        "something went wrong. try reloading",
+        "we've temporarily limited",
+        "temporarily locked",
+    )
+}
